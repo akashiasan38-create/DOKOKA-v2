@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Dokka? - 矢印だけの散歩ナビ</title>
+
+<!-- ===== PWA ===== -->
+<meta name="theme-color" content="#0e1116">
+<meta name="description" content="どこか知らない場所へ。だいたいの方向と距離を選ぶと、矢印だけを頼りに目的地まで歩ける散歩ナビ。">
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dokka?">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="mask-icon" href="icon.svg" color="#5dd3a0">
+<style>
+  :root{
+    --bg:#0e1116; --card:#171c24; --fg:#e8ecf1; --sub:#8a94a3;
+    --accent:#5dd3a0; --accent2:#3aa17a; --danger:#e36767; --line:#2a3240;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--fg);
+    font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+    display:flex; flex-direction:column; align-items:center;
+    padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));
+    overflow:hidden; user-select:none; -webkit-user-select:none;
+  }
+  .screen{display:none; flex-direction:column; align-items:center; width:100%; max-width:420px; flex:1}
+  .screen.active{display:flex}
+  #setup-screen{overflow-y:auto; -webkit-overflow-scrolling:touch}
+  #setup-screen .big{margin-top:18px}
+  h1{font-size:22px; font-weight:700; letter-spacing:.06em; margin:8px 0 2px}
+  .tagline{color:var(--sub); font-size:13px; margin-bottom:20px}
+  .label{align-self:flex-start; font-size:13px; color:var(--sub); margin:18px 0 8px; font-weight:600}
+
+  /* 方位ローズ */
+  .rose-wrap{position:relative; width:248px; height:248px; margin:4px auto}
+  .rose-wrap svg{width:100%; height:100%; display:block}
+  .sector{fill:var(--card); stroke:var(--bg); stroke-width:2; cursor:pointer; transition:fill .15s}
+  .sector.sel{fill:var(--accent)}
+  .sector-label{font-size:13px; fill:var(--sub); text-anchor:middle; dominant-baseline:central; pointer-events:none; font-weight:600}
+  .sector.sel + .sector-label, .sector-label.sel{fill:#08130d}
+  .rose-center{fill:var(--card); stroke:var(--line); stroke-width:1.5; cursor:pointer; transition:fill .15s}
+  .rose-center.sel{fill:var(--accent)}
+  .rose-center-label{font-size:14px; fill:var(--fg); text-anchor:middle; dominant-baseline:central; pointer-events:none; font-weight:700}
+  .rose-center-label.sel{fill:#08130d}
+
+  /* 距離チップ */
+  .chips{display:flex; flex-wrap:wrap; gap:8px; width:100%}
+  .chip{
+    flex:1 0 28%; padding:12px 0; text-align:center; border-radius:12px;
+    background:var(--card); border:1px solid var(--line); font-size:15px; cursor:pointer;
+    transition:all .15s; font-weight:600;
+  }
+  .chip.sel{background:var(--accent); color:#08130d; border-color:var(--accent)}
+
+  button.big{
+    width:100%; padding:16px; margin-top:auto; border:none; border-radius:14px;
+    background:var(--accent); color:#08130d; font-size:17px; font-weight:700; cursor:pointer;
+    font-family:inherit;
+  }
+  button.big:active{background:var(--accent2)}
+  button.ghost{
+    background:none; border:1px solid var(--line); color:var(--sub); width:100%;
+    padding:12px; border-radius:12px; font-size:14px; cursor:pointer; margin-top:10px; font-family:inherit;
+  }
+  .status{color:var(--sub); font-size:13px; min-height:20px; text-align:center; margin-top:12px}
+
+  /* ナビ画面 */
+  #nav-screen{justify-content:space-between}
+  .nav-top{text-align:center; margin-top:8px}
+  .nav-top .mode{font-size:13px; color:var(--sub)}
+  .arrow-stage{position:relative; width:min(78vw,330px); height:min(78vw,330px); margin:auto}
+  .compass-ring{position:absolute; inset:0; border-radius:50%; border:1px solid var(--line)}
+  .north-dot{
+    position:absolute; left:50%; top:0; transform:translate(-50%,-50%);
+    background:var(--bg); color:var(--sub); font-size:12px; font-weight:700; padding:2px 7px;
+  }
+  #arrow{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    will-change:transform;
+  }
+  #arrow svg{width:58%; height:58%; filter:drop-shadow(0 6px 24px rgba(93,211,160,.35))}
+  .dist-big{font-size:44px; font-weight:800; text-align:center; letter-spacing:.02em}
+  .dist-big small{font-size:20px; font-weight:600; color:var(--sub); margin-left:4px}
+  .dist-sub{text-align:center; color:var(--sub); font-size:13px; margin-top:4px; min-height:18px}
+  .nav-bottom{width:100%; margin-top:14px}
+
+  /* 到着画面 */
+  #goal-screen{justify-content:center; text-align:center}
+  .goal-emoji{font-size:64px; margin-bottom:12px}
+  .goal-title{font-size:24px; font-weight:800; margin-bottom:6px}
+  .goal-name{
+    font-size:20px; font-weight:700; color:var(--accent); margin:14px 0 4px;
+    overflow-wrap:anywhere;
+  }
+  .goal-detail{color:var(--sub); font-size:14px; margin-bottom:8px}
+  .goal-stats{color:var(--sub); font-size:13px; margin:10px 0 24px}
+
+  .overlay{
+    position:fixed; inset:0; background:rgba(10,13,18,.88); display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:18px; z-index:10;
+    padding:24px; text-align:center;
+  }
+  .overlay.active{display:flex}
+  .spinner{
+    width:44px; height:44px; border-radius:50%;
+    border:4px solid var(--line); border-top-color:var(--accent);
+    animation:spin 1s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .overlay p{color:var(--sub); font-size:14px; line-height:1.7}
+
+  /* 訪問履歴 */
+  .hist-head{display:flex; align-items:center; justify-content:space-between; width:100%; margin:26px 0 8px}
+  .hist-clear{background:none; border:1px solid var(--line); color:var(--sub); font-size:12px; padding:5px 10px; border-radius:8px; cursor:pointer; font-family:inherit}
+  .hist-clear:active{color:var(--danger); border-color:var(--danger)}
+  .hist-list{width:100%; display:flex; flex-direction:column; gap:8px; padding-bottom:8px}
+  .hist-item{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; display:flex; align-items:flex-start; gap:10px}
+  .hist-main{flex:1; min-width:0}
+  .hist-name{font-size:15px; font-weight:700; overflow-wrap:anywhere; line-height:1.4}
+  .hist-name .flag{color:var(--sub); font-weight:600; font-size:12px; margin-left:6px}
+  .hist-meta{color:var(--sub); font-size:12px; margin-top:3px}
+  .hist-actions{display:flex; flex-direction:column; gap:6px; flex:none}
+  .hist-map{display:inline-block; text-decoration:none; background:var(--accent); color:#08130d; font-size:12px; font-weight:700; padding:7px 10px; border-radius:8px; text-align:center; white-space:nowrap}
+  .hist-del{background:none; border:1px solid var(--line); color:var(--sub); font-size:12px; padding:6px 10px; border-radius:8px; cursor:pointer; font-family:inherit}
+  .hist-del:active{color:var(--danger); border-color:var(--danger)}
+  .hist-empty{color:var(--sub); font-size:13px; text-align:center; padding:8px 0 4px}
+</style>
+</head>
+<body>
+
+<!-- ===== 設定画面 ===== -->
+<div class="screen active" id="setup-screen">
+  <h1>Dokka?</h1>
+  <div class="tagline">どこか知らない場所へ。矢印だけを頼りに。</div>
+
+  <div class="label">だいたいの方向(タップで選択)</div>
+  <div class="rose-wrap"><svg id="rose" viewBox="0 0 248 248"></svg></div>
+
+  <div class="label">だいたいの距離</div>
+  <div class="chips" id="chips"></div>
+
+  <div class="status" id="setup-status"></div>
+  <button class="big" id="start-btn">出発する</button>
+
+  <!-- 訪問履歴 -->
+  <div class="hist-head" id="hist-head" style="display:none">
+    <span class="label" style="margin:0">これまで訪れた場所</span>
+    <button class="hist-clear" id="hist-clear">全部消す</button>
+  </div>
+  <div class="hist-list" id="hist-list"></div>
+</div>
+
+<!-- ===== ナビ画面 ===== -->
+<div class="screen" id="nav-screen">
+  <div class="nav-top">
+    <h1>めざせ、どこか</h1>
+    <div class="mode" id="nav-mode"></div>
+  </div>
+  <div class="arrow-stage">
+    <div class="compass-ring"></div>
+    <div class="north-dot">N</div>
+    <div id="arrow">
+      <svg viewBox="0 0 100 100">
+        <path d="M50 6 L78 70 Q79 74 75 73 L52 64 Q50 63.2 48 64 L25 73 Q21 74 22 70 Z" fill="var(--accent)"/>
+      </svg>
+    </div>
+  </div>
+  <div>
+    <div class="dist-big" id="dist-text">--</div>
+    <div class="dist-sub" id="nav-status">GPSを待っています…</div>
+  </div>
+  <div class="nav-bottom">
+    <button class="ghost" id="giveup-btn">あきらめて答えを見る</button>
+    <button class="ghost" id="quit-btn">やめる</button>
+  </div>
+</div>
+
+<!-- ===== 到着画面 ===== -->
+<div class="screen" id="goal-screen">
+  <div class="goal-emoji" id="goal-emoji">🎉</div>
+  <div class="goal-title" id="goal-title">とうちゃく!</div>
+  <div class="goal-detail">目的地は…</div>
+  <div class="goal-name" id="goal-name"></div>
+  <div class="goal-detail" id="goal-kind"></div>
+  <div class="goal-stats" id="goal-stats"></div>
+  <button class="big" id="again-btn">もう一度あそぶ</button>
+</div>
+
+<!-- ===== 検索オーバーレイ ===== -->
+<div class="overlay" id="overlay">
+  <div class="spinner"></div>
+  <p id="overlay-text">現在地を確認中…</p>
+</div>
+
+<script>
+"use strict";
+/* ================= ユーティリティ(測地計算) ================= */
+const R = 6371000;
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+
+function haversine(a, b) {
+  const f1 = rad(a.lat), f2 = rad(b.lat);
+  const df = rad(b.lat - a.lat), dl = rad(b.lon - a.lon);
+  const h = Math.sin(df/2)**2 + Math.cos(f1)*Math.cos(f2)*Math.sin(dl/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function bearingTo(a, b) {
+  const f1 = rad(a.lat), f2 = rad(b.lat), dl = rad(b.lon - a.lon);
+  const y = Math.sin(dl) * Math.cos(f2);
+  const x = Math.cos(f1)*Math.sin(f2) - Math.sin(f1)*Math.cos(f2)*Math.cos(dl);
+  return (deg(Math.atan2(y, x)) + 360) % 360;
+}
+function destPoint(p, brg, d) {
+  const f1 = rad(p.lat), l1 = rad(p.lon), t = rad(brg), dr = d / R;
+  const f2 = Math.asin(Math.sin(f1)*Math.cos(dr) + Math.cos(f1)*Math.sin(dr)*Math.cos(t));
+  const l2 = l1 + Math.atan2(Math.sin(t)*Math.sin(dr)*Math.cos(f1), Math.cos(dr) - Math.sin(f1)*Math.sin(f2));
+  return { lat: deg(f2), lon: ((deg(l2) + 540) % 360) - 180 };
+}
+const angDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+
+/* ================= 状態 ================= */
+const DIRS = [
+  {key:"N",  label:"北",   deg:0},   {key:"NE", label:"北東", deg:45},
+  {key:"E",  label:"東",   deg:90},  {key:"SE", label:"南東", deg:135},
+  {key:"S",  label:"南",   deg:180}, {key:"SW", label:"南西", deg:225},
+  {key:"W",  label:"西",   deg:270}, {key:"NW", label:"北西", deg:315},
+];
+const DISTS = [
+  {label:"500m", m:500},  {label:"1km", m:1000}, {label:"2km", m:2000},
+  {label:"3km", m:3000},  {label:"5km", m:5000}, {label:"10km", m:10000},
+];
+const SECTOR_HALF = 30;     // 方向指定の許容幅(±deg) — 「大まか」
+const ARRIVE_M = 50;        // 到着判定
+let sel = { dirDeg: null, distM: 1000 };   // dirDeg=null は「おまかせ」
+let trip = null;            // {dest:{lat,lon}, name, kind, origin, startTime, dirDeg, distM}
+let watchId = null;
+let heading = null;         // デバイスの方位(真北基準, deg)
+let lastPos = null;
+let arrowDeg = 0;           // 表示中の矢印角度(スムージング用)
+
+/* ================= 設定画面UI ================= */
+const $ = id => document.getElementById(id);
+
+function buildRose() {
+  const svg = $("rose"), C = 124, rO = 118, rI = 58;
+  let html = "";
+  DIRS.forEach(d => {
+    const a0 = rad(d.deg - 22.5 - 90), a1 = rad(d.deg + 22.5 - 90);
+    const p = (r, a) => `${C + r*Math.cos(a)},${C + r*Math.sin(a)}`;
+    html += `<path class="sector" data-deg="${d.deg}" d="M${p(rI,a0)} A${rI},${rI} 0 0 1 ${p(rI,a1)} L${p(rO,a1)} A${rO},${rO} 0 0 0 ${p(rO,a0)} Z"/>`;
+    const am = rad(d.deg - 90), rm = (rO + rI) / 2;
+    html += `<text class="sector-label" data-deg="${d.deg}" x="${C + rm*Math.cos(am)}" y="${C + rm*Math.sin(am)}">${d.label}</text>`;
+  });
+  html += `<circle class="rose-center sel" cx="${C}" cy="${C}" r="${rI-8}"/>`;
+  html += `<text class="rose-center-label sel" x="${C}" y="${C}">おまかせ</text>`;
+  svg.innerHTML = html;
+
+  svg.addEventListener("click", e => {
+    const t = e.target;
+    if (t.classList.contains("sector")) selectDir(parseFloat(t.dataset.deg));
+    else if (t.classList.contains("rose-center")) selectDir(null);
+  });
+}
+function selectDir(d) {
+  sel.dirDeg = d;
+  document.querySelectorAll("#rose .sector").forEach(el =>
+    el.classList.toggle("sel", d !== null && parseFloat(el.dataset.deg) === d));
+  document.querySelectorAll("#rose .sector-label").forEach(el =>
+    el.classList.toggle("sel", d !== null && parseFloat(el.dataset.deg) === d));
+  $("rose").querySelector(".rose-center").classList.toggle("sel", d === null);
+  $("rose").querySelector(".rose-center-label").classList.toggle("sel", d === null);
+}
+function buildChips() {
+  $("chips").innerHTML = DISTS.map(d =>
+    `<div class="chip${d.m === sel.distM ? " sel" : ""}" data-m="${d.m}">${d.label}</div>`).join("");
+  $("chips").addEventListener("click", e => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    sel.distM = parseInt(c.dataset.m);
+    document.querySelectorAll(".chip").forEach(el => el.classList.toggle("sel", el === c));
+  });
+}
+
+/* ================= 画面遷移 ================= */
+function show(id) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+  $(id).classList.add("active");
+}
+const overlay = (msg) => {
+  $("overlay").classList.toggle("active", !!msg);
+  if (msg) $("overlay-text").textContent = msg;
+};
+
+/* ================= 位置情報 ================= */
+function getPosition() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error("この端末では位置情報が使えません"));
+    navigator.geolocation.getCurrentPosition(
+      p => res({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      e => rej(new Error(e.code === 1 ? "位置情報の許可が必要です(ブラウザ設定を確認)" : "現在地を取得できませんでした")),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+    );
+  });
+}
+
+/* ================= コンパス ================= */
+async function enableCompass() {
+  // iOS 13+ は明示的な許可が必要(ユーザー操作中に呼ぶこと)
+  if (typeof DeviceOrientationEvent !== "undefined" &&
+      typeof DeviceOrientationEvent.requestPermission === "function") {
+    try {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== "granted") return;
+    } catch (_) { return; }
+  }
+  const onOrient = e => {
+    if (typeof e.webkitCompassHeading === "number") {        // iOS
+      heading = e.webkitCompassHeading;
+    } else if (e.absolute && typeof e.alpha === "number") {  // Android
+      heading = (360 - e.alpha) % 360;
+    }
+  };
+  window.addEventListener("deviceorientationabsolute", onOrient, true);
+  window.addEventListener("deviceorientation", onOrient, true);
+}
+
+/* ================= 目的地探索 ================= */
+const OVERPASS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+const KIND_JA = {
+  cafe:"カフェ", restaurant:"レストラン", fast_food:"ファストフード", library:"図書館",
+  place_of_worship:"寺社・教会", park:"公園", garden:"庭園", playground:"遊び場",
+  viewpoint:"展望スポット", attraction:"観光スポット", museum:"博物館・美術館",
+  monument:"モニュメント", memorial:"記念碑", shrine:"神社", temple:"お寺",
+  convenience:"コンビニ", bakery:"パン屋", supermarket:"スーパー", peak:"山頂",
+  drinking_water:"水飲み場", fountain:"噴水", artwork:"アート", castle:"城",
+  ruins:"遺跡", bridge:"橋", marketplace:"市場", theatre:"劇場", cinema:"映画館",
+};
+function kindOf(tags) {
+  for (const k of ["amenity","leisure","tourism","historic","shop","natural","man_made"]) {
+    if (tags[k]) return KIND_JA[tags[k]] || KIND_JA[k] || tags[k].replace(/_/g," ");
+  }
+  return "スポット";
+}
+async function overpassQuery(center, radius) {
+  const sels = [
+    `nwr(around:${radius},${center.lat.toFixed(6)},${center.lon.toFixed(6)})[name][amenity][amenity!~"^(parking|bench|toilets|vending_machine|waste_basket|bicycle_parking|atm|telephone)$"]`,
+    `nwr(around:${radius},${center.lat.toFixed(6)},${center.lon.toFixed(6)})[name][leisure]`,
+    `nwr(around:${radius},${center.lat.toFixed(6)},${center.lon.toFixed(6)})[name][tourism]`,
+    `nwr(around:${radius},${center.lat.toFixed(6)},${center.lon.toFixed(6)})[name][historic]`,
+  ].join(";");
+  const q = `[out:json][timeout:12];(${sels};);out center 60;`;
+  for (const url of OVERPASS) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 14000);
+      const res = await fetch(url, { method:"POST", body:"data="+encodeURIComponent(q),
+        headers:{ "Content-Type":"application/x-www-form-urlencoded" }, signal: ctrl.signal });
+      clearTimeout(t);
+      if (!res.ok) continue;
+      const j = await res.json();
+      return (j.elements || []).map(el => ({
+        lat: el.lat ?? el.center?.lat, lon: el.lon ?? el.center?.lon,
+        name: el.tags?.name, kind: kindOf(el.tags || {}),
+      })).filter(e => e.lat && e.lon && e.name);
+    } catch (_) { /* 次のミラーへ */ }
+  }
+  return null; // 全ミラー失敗
+}
+
+async function findDestination(origin) {
+  const d = sel.distM;
+  const distMin = d * 0.7, distMax = d * 1.3;
+  let apiDown = false;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // 指定方向セクター内(またはおまかせで全方位)からランダムにサンプル
+    const brg = sel.dirDeg === null
+      ? Math.random() * 360
+      : (sel.dirDeg + (Math.random()*2 - 1) * SECTOR_HALF + 360) % 360;
+    const r = d * (0.85 + Math.random() * 0.3);
+    const center = destPoint(origin, brg, r);
+    const radius = Math.min(2500, Math.max(300, d * (0.25 + attempt * 0.15)));
+
+    overlay(`目的地をさがしています… (${attempt + 1}/3)`);
+    const pois = await overpassQuery(center, radius);
+    if (pois === null) { apiDown = true; break; }
+
+    // 距離・方向の条件を満たすものに絞る
+    const ok = pois.filter(p => {
+      const dd = haversine(origin, p);
+      if (dd < Math.max(distMin, ARRIVE_M * 3) || dd > distMax) return false;
+      if (sel.dirDeg !== null && angDiff(bearingTo(origin, p), sel.dirDeg) > SECTOR_HALF + 15) return false;
+      return true;
+    });
+    if (ok.length) return ok[Math.floor(Math.random() * ok.length)];
+  }
+
+  // フォールバック: 条件内のランダム座標(名前は到着時に逆ジオコーディング)
+  const brg = sel.dirDeg === null ? Math.random() * 360
+    : (sel.dirDeg + (Math.random()*2 - 1) * SECTOR_HALF + 360) % 360;
+  const p = destPoint(origin, brg, d * (0.85 + Math.random() * 0.3));
+  return { ...p, name: null, kind: apiDown ? "なぞの地点(オフライン選定)" : "なぞの地点" };
+}
+
+async function reverseGeocode(p) {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat}&lon=${p.lon}&accept-language=ja&zoom=17`);
+    if (!res.ok) return null;
+    const j = await res.json();
+    return j.name || j.display_name?.split(",").slice(0, 2).join("") || null;
+  } catch (_) { return null; }
+}
+
+/* ================= ナビゲーション ================= */
+function startWatch() {
+  stopWatch();
+  watchId = navigator.geolocation.watchPosition(p => {
+    lastPos = { lat: p.coords.latitude, lon: p.coords.longitude };
+    updateNav();
+  }, () => { $("nav-status").textContent = "GPS信号が弱いようです…"; },
+  { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+}
+function stopWatch() { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } }
+
+function fmtDist(m) {
+  if (m >= 1000) return [(m/1000).toFixed(m >= 10000 ? 0 : 1), "km"];
+  return [String(Math.round(m / 10) * 10), "m"];
+}
+function updateNav() {
+  if (!trip || !lastPos) return;
+  const dist = haversine(lastPos, trip.dest);
+  const [v, u] = fmtDist(dist);
+  $("dist-text").innerHTML = `${v}<small>${u}</small>`;
+  if (dist <= ARRIVE_M) { arrive(false); return; }
+
+  const brg = bearingTo(lastPos, trip.dest);
+  if (heading !== null) {
+    $("nav-status").textContent = "矢印の方向へすすもう";
+  } else {
+    const i = Math.round(brg / 45) % 8;
+    $("nav-status").textContent = `コンパス未使用: ${DIRS[i].label}の方へ(画面上=北)`;
+  }
+  // 矢印角度: コンパスがあれば端末の向き基準、なければ北基準
+  const target = heading !== null ? (brg - heading + 360) % 360 : brg;
+  // 最短回転方向でスムーズに
+  let delta = ((target - arrowDeg % 360) + 540) % 360 - 180;
+  arrowDeg += delta * 0.35;
+  $("arrow").style.transform = `rotate(${arrowDeg}deg)`;
+}
+// コンパスの動きを距離更新と独立して反映
+setInterval(() => { if ($("nav-screen").classList.contains("active")) updateNav(); }, 120);
+
+/* ================= 到着・終了 ================= */
+async function arrive(gaveUp) {
+  stopWatch();
+  show("goal-screen");
+  $("goal-emoji").textContent = gaveUp ? "🤔" : "🎉";
+  $("goal-title").textContent = gaveUp ? "答え合わせ" : "とうちゃく!";
+  $("goal-kind").textContent = trip.kind || "";
+  $("goal-name").textContent = trip.name || "調べています…";
+
+  const mins = Math.round((Date.now() - trip.startTime) / 60000);
+  const dirLabel = trip.dirDeg === null ? "おまかせ" : DIRS.find(d => d.deg === trip.dirDeg).label + "方面";
+  const total = haversine(trip.origin, trip.dest);
+  $("goal-stats").textContent = `${dirLabel} / 直線距離 約${fmtDist(total).join("")} / 経過 ${mins}分`;
+
+  let finalName = trip.name;
+  if (!finalName) {
+    const n = await reverseGeocode(trip.dest);
+    finalName = n || `${trip.dest.lat.toFixed(4)}, ${trip.dest.lon.toFixed(4)} のあたり`;
+    $("goal-name").textContent = finalName;
+  }
+
+  // 訪問履歴に保存(到着・あきらめ問わず、行き先が確定した記録を残す)
+  addHistory({
+    name: finalName,
+    kind: trip.kind || "",
+    lat: trip.dest.lat, lon: trip.dest.lon,
+    arrivedAt: Date.now(),
+    dirDeg: trip.dirDeg,
+    distLine: Math.round(total),
+    mins,
+    gaveUp,
+  });
+
+  saveTrip(null);
+}
+
+/* ================= 永続化(任意・失敗しても動く) ================= */
+function saveTrip(t) { try { t ? localStorage.setItem("dokka_trip", JSON.stringify(t)) : localStorage.removeItem("dokka_trip"); } catch(_){} }
+function loadTrip() { try { return JSON.parse(localStorage.getItem("dokka_trip")); } catch(_){ return null; } }
+
+/* ================= 訪問履歴 ================= */
+const HIST_KEY = "dokka_history";
+const HIST_MAX = 100;   // 上限(古いものから自動削除)
+function loadHistory() { try { return JSON.parse(localStorage.getItem(HIST_KEY)) || []; } catch(_){ return []; } }
+function saveHistory(list) { try { localStorage.setItem(HIST_KEY, JSON.stringify(list)); } catch(_){} }
+function addHistory(rec) {
+  const list = loadHistory();
+  rec.id = Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+  list.unshift(rec);                 // 新しい順
+  if (list.length > HIST_MAX) list.length = HIST_MAX;
+  saveHistory(list);
+}
+function deleteHistory(id) { saveHistory(loadHistory().filter(r => r.id !== id)); renderHistory(); }
+function clearHistory() { saveHistory([]); renderHistory(); }
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+function fmtDate(ts) {
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function renderHistory() {
+  const list = loadHistory();
+  const head = $("hist-head"), box = $("hist-list");
+  head.style.display = list.length ? "flex" : "none";
+  if (!list.length) { box.innerHTML = ""; return; }
+
+  box.innerHTML = list.map(r => {
+    const dirLabel = (r.dirDeg === null || r.dirDeg === undefined)
+      ? "おまかせ"
+      : (DIRS.find(d => d.deg === r.dirDeg)?.label || "?") + "方面";
+    const distStr = r.distLine >= 1000
+      ? (r.distLine / 1000).toFixed(r.distLine >= 10000 ? 0 : 1) + "km"
+      : Math.round(r.distLine / 10) * 10 + "m";
+    const flag = r.gaveUp ? `<span class="flag">(answer)</span>` : "";
+    const maps = `https://www.google.com/maps?q=${r.lat},${r.lon}`;
+    return `
+      <div class="hist-item">
+        <div class="hist-main">
+          <div class="hist-name">${escapeHtml(r.name)}${flag}</div>
+          <div class="hist-meta">${escapeHtml(r.kind || "スポット")}・${dirLabel}・直線${distStr}<br>${fmtDate(r.arrivedAt)}</div>
+        </div>
+        <div class="hist-actions">
+          <a class="hist-map" href="${maps}" target="_blank" rel="noopener">地図で開く</a>
+          <button class="hist-del" data-id="${r.id}">削除</button>
+        </div>
+      </div>`;
+  }).join("");
+
+  box.querySelectorAll(".hist-del").forEach(btn =>
+    btn.addEventListener("click", () => deleteHistory(btn.dataset.id)));
+}
+
+/* ================= イベント ================= */
+$("start-btn").addEventListener("click", async () => {
+  $("setup-status").textContent = "";
+  await enableCompass();   // ユーザー操作中に許可を取る(iOS)
+  overlay("現在地を確認中…");
+  try {
+    const origin = await getPosition();
+    const dest = await findDestination(origin);
+    trip = { dest: { lat: dest.lat, lon: dest.lon }, name: dest.name, kind: dest.kind,
+             origin, startTime: Date.now(), dirDeg: sel.dirDeg, distM: sel.distM };
+    saveTrip(trip);
+    overlay(null);
+    const dirLabel = sel.dirDeg === null ? "おまかせ" : DIRS.find(d => d.deg === sel.dirDeg).label + "方面";
+    $("nav-mode").textContent = `${dirLabel} ・ だいたい${DISTS.find(d => d.m === sel.distM).label}`;
+    lastPos = origin;
+    show("nav-screen");
+    updateNav();
+    startWatch();
+  } catch (e) {
+    overlay(null);
+    $("setup-status").textContent = e.message;
+  }
+});
+$("giveup-btn").addEventListener("click", () => arrive(true));
+$("quit-btn").addEventListener("click", () => { stopWatch(); trip = null; saveTrip(null); show("setup-screen"); renderHistory(); });
+$("again-btn").addEventListener("click", () => { trip = null; show("setup-screen"); renderHistory(); });
+$("hist-clear").addEventListener("click", () => {
+  if (confirm("これまでの訪問履歴をすべて消しますか？")) clearHistory();
+});
+
+/* ================= 初期化 ================= */
+buildRose();
+buildChips();
+renderHistory();
+
+/* ===== PWA: register service worker ===== */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(err => {
+      console.log("SW registration skipped/failed:", err);
+    });
+  });
+}
+// 中断した旅があれば復元
+(() => {
+  const t = loadTrip();
+  if (!t || !t.dest) return;
+  trip = t;
+  sel.dirDeg = t.dirDeg; sel.distM = t.distM;
+  const dirLabel = t.dirDeg === null ? "おまかせ" : (DIRS.find(d => d.deg === t.dirDeg)?.label || "?") + "方面";
+  $("nav-mode").textContent = `${dirLabel} ・ つづきから`;
+  show("nav-screen");
+  enableCompass();
+  startWatch();
+})();
+</script>
+</body>
+</html>
